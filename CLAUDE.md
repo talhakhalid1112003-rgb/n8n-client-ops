@@ -1,0 +1,6 @@
+# n8n Client GitOps Rules (GitHub-First Deployment)
+1. **Never Mutate Live Workflows Directly:** Do NOT call `n8n_create_workflow` or `n8n_update_workflow` directly on the live server. All workflow changes MUST go through GitHub first so CI validation gates live deployment.
+2. **Client Branching:** Never commit workflows to `main`. Switch to or create `client/<client-slug>` (e.g., `git checkout -B client/qadam`) from `main`.
+3. **Naming Prefix:** Every workflow `"name"` in `workflows/main.json` MUST start with `[<client-slug>] ` (e.g., `[qadam] Scheduled Shoe Promo Email`).
+4. **Credentials via MCP:** Create or look up credentials on the live n8n instance via `n8n_manage_credentials`, and attach only `{ "id": "...", "name": "..." }` to `workflows/main.json`. Never write raw secrets into JSON.
+5. **Local Pre-Check & Push:** Run `validate_workflow` via `n8n-mcp`, write the clean JSON (`{name, nodes, connections, settings}`) to `workflows/main.json`, commit, and push to `origin client/<client-slug>`.
