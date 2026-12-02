@@ -1,6 +1,7 @@
 # n8n Client GitOps Rules (GitHub-First Deployment)
-1. **Never Mutate Live Workflows Directly:** Do NOT call `n8n_create_workflow` or `n8n_update_workflow` directly on the live server. All workflow changes MUST go through GitHub first so CI validation gates live deployment.
-2. **Client Branching:** Never commit workflows to `main`. Switch to or create `client/<client-slug>` (e.g., `git checkout -B client/qadam`) from `main`.
-3. **Naming Prefix:** Every workflow `"name"` in `workflows/main.json` MUST start with `[<client-slug>] ` (e.g., `[qadam] Scheduled Shoe Promo Email`).
-4. **Credentials via MCP:** Create or look up credentials on the live n8n instance via `n8n_manage_credentials`, and attach only `{ "id": "...", "name": "..." }` to `workflows/main.json`. Never write raw secrets into JSON.
-5. **Local Pre-Check & Push:** Run `validate_workflow` via `n8n-mcp`, write the clean JSON (`{name, nodes, connections, settings}`) to `workflows/main.json`, commit, and push to `origin client/<client-slug>`.
+1. **Never Mutate Live Workflows Directly:** Do NOT call `n8n_create_workflow` or `n8n_update_workflow` directly on the live server. All workflow creations and edits MUST be pushed to GitHub first so the CI Repo Gate validates them before live deployment.
+2. **Client Branching:** Never commit workflows to `main`. Always switch to `main` first (`git checkout main && git pull`), then create or switch to `client/<client-slug>` (`git checkout -B client/<client-slug>`).
+3. **Strict Naming Prefix:** Every workflow `"name"` in `workflows/main.json` MUST start with `[<client-slug>] ` (e.g., `[qadam] Scheduled Shoe Promo Email`).
+4. **Credentials via n8n-mcp:** Check existing credentials with `n8n_manage_credentials({ action: "list" })` and reuse or create `[<client-slug>] <Service>` on the live n8n server. Only commit `{ "id": "...", "name": "..." }` references in `workflows/main.json`—never raw API keys or tokens.
+5. **Local Pre-Check & GitHub Push:** Validate nodes using `validate_workflow` via `n8n-mcp`, write clean JSON (`{name, nodes, connections, settings}`) to `workflows/main.json`, commit, and push to `origin client/<client-slug>`.
+6. **Verify GitHub Gate & Live Deployment:** After pushing, wait ~20 seconds for GitHub Actions (`Repo Gate` → `Deploy to Live AraCloud n8n`) to complete, then call `n8n_list_workflows` via `n8n-mcp` to confirm `[<client-slug>]` is live and active on `https://209-127-114-52.sslip.io`. If the workflow does not appear live, inspect the GitHub Actions failure, fix `workflows/main.json`, and re-push.
