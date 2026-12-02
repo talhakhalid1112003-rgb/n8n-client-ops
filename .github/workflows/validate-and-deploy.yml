@@ -6,6 +6,7 @@ on:
       - 'client/*'
     paths:
       - 'workflows/main.json'
+      - '.github/workflows/validate-and-deploy.yml'
 
 jobs:
   validate:
@@ -63,6 +64,22 @@ jobs:
       - name: 5. Dry-run payload sanitization check
         run: |
           jq -e '{name, nodes, connections, settings: (.settings // {})} | .nodes | length > 0' workflows/main.json > /dev/null
+
+      - name: 6. Validate Gmail recipient addresses
+        run: |
+          FILTER='
+            [ .nodes[]
+              | select(.type == "n8n-nodes-base.gmail" and ((.parameters.operation // "send") == "send"))
+              | (.parameters.sendTo // "") as $to
+              | (if ($to | gsub("\\s"; "")) == "" then ["(missing)"] else ($to | split(",")) end)
+              | .[] | gsub("^\\s+|\\s+$"; "")
+              | select(startswith("=") | not)
+              | select(test("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$") | not)
+            ]'
+          if ! jq -e "$FILTER | length == 0" workflows/main.json > /dev/null; then
+            echo "::error::Invalid Gmail recipient(s) in workflows/main.json: $(jq -c "$FILTER" workflows/main.json)"
+            exit 1
+          fi
 
   deploy:
     name: Deploy to Live AraCloud n8n
