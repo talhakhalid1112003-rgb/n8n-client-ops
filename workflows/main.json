@@ -1,0 +1,999 @@
+{
+  "name": "[talha] Shoe Brands Lead Scraper & Website Auditor",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "7a1c0000-0000-4000-8000-000000000001",
+      "name": "Manual_Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg0",
+              "name": "query",
+              "value": "YOUR_SEARCH_QUERY",
+              "type": "string"
+            },
+            {
+              "id": "cfg1",
+              "name": "serpapi_key",
+              "value": "YOUR_SERPAPI_KEY",
+              "type": "string"
+            },
+            {
+              "id": "cfg2",
+              "name": "spreadsheet_id",
+              "value": "YOUR_SPREADSHEET_ID",
+              "type": "string"
+            },
+            {
+              "id": "cfg3",
+              "name": "ll",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000002",
+      "name": "CONFIG",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const c = $input.first().json;\nconst key = String(c.serpapi_key || '').trim();\nconst sheet = String(c.spreadsheet_id || '').trim();\nconst queries = String(c.query || '').split(';').map(q => q.trim()).filter(Boolean);\nif (!queries.length || queries[0].startsWith('YOUR_')) throw new Error('Set \"query\" in the CONFIG node.');\nif (!key || key.startsWith('YOUR_')) throw new Error('Set \"serpapi_key\" in the CONFIG node.');\nif (!sheet || sheet.startsWith('YOUR_')) throw new Error('Set \"spreadsheet_id\" in the CONFIG node.');\nconst out = [];\nfor (const query of queries) {\n  for (const start of [0, 20, 40, 60, 80]) {\n    out.push({ json: { query, start, serpapi_key: key, ll: String(c.ll || '').trim() } });\n  }\n}\nreturn out;"
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000003",
+      "name": "Build_Pages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://serpapi.com/search.json",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify(Object.assign({ engine: 'google_maps', type: 'search', q: $json.query, start: $json.start, api_key: $json.serpapi_key }, $json.ll ? { ll: $json.ll } : {})) }}",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000004",
+      "name": "SerpApi_Google_Maps",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "local_results",
+        "options": {}
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000005",
+      "name": "Split_Out",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const norm = v => String(v || '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();\nconst seen = new Set();\nconst out = [];\nconst items = $input.all();\nfor (let i = 0; i < items.length; i++) {\n  const p = items[i].json;\n  if (!p.title) continue;\n  const textKey = norm(p.title) + '|' + norm(p.address);\n  const idKey = p.place_id ? 'id:' + p.place_id : '';\n  if ((idKey && seen.has(idKey)) || seen.has(textKey)) continue;\n  if (idKey) seen.add(idKey);\n  seen.add(textKey);\n  out.push({\n    json: {\n      title: p.title,\n      phone: p.phone || '',\n      address: p.address || '',\n      rating: p.rating ?? '',\n      website: typeof p.website === 'string' ? p.website : '',\n      place_id: p.place_id || ''\n    },\n    pairedItem: { item: i }\n  });\n}\nif (!out.length) {\n  const failed = $('SerpApi_Google_Maps').all().map(x => x.json.error).find(Boolean);\n  const why = failed ? (typeof failed === 'string' ? failed : failed.message) : 'no local_results returned';\n  throw new Error('No leads found: ' + String(why).slice(0, 300));\n}\nif (out.length < 100) console.log('Only ' + out.length + ' unique leads. Add more searches to \"query\", separated by \";\".');\nreturn out;"
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000006",
+      "name": "Dedupe_100_Plus",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-site",
+              "leftValue": "={{ ($json.website || '').trim() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000007",
+      "name": "Has_Website",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const p = $json;\nlet u = String(p.website || '').replace(/[\\s\\u200B-\\u200D\\uFEFF]+/g, '');\nu = u.replace(/^(https?:)?\\/*/i, '');\nconst host = u.split(/[\\/?#]/)[0];\nconst valid = /^([\\p{L}\\p{N}_-]+\\.)+[\\p{L}\\p{N}-]{2,}\\.?(:\\d{1,5})?$/u.test(host);\nreturn {\n  json: {\n    ...p,\n    url_valid: valid,\n    original_url: p.website,\n    // .invalid never resolves, so a bad URL lands on the error output instead of crashing the node\n    clean_url: valid ? 'https://' + u : 'https://invalid.invalid'\n  }\n};"
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000008",
+      "name": "Clean_URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.clean_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            },
+            {
+              "name": "Accept-Language",
+              "value": "en-US,en;q=0.9"
+            }
+          ]
+        },
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 5
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 10000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000009",
+      "name": "Check_Website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1800,
+        200
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const mapsLink = p => p.place_id\n  ? 'https://www.google.com/maps/place/?q=place_id:' + p.place_id\n  : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.title + ' ' + p.address);\nconst LIMIT = 300 * 1024;\nconst lead = $('Clean_URL').item.json;\nconst status = Number($json.statusCode) || 200;\nconst raw = typeof $json.data === 'string' ? $json.data : (typeof $json.body === 'string' ? $json.body : '');\nconst html = raw.slice(0, LIMIT);\n\n// Linear-time removal of <script>/<style> blocks (no backtracking regex)\nfunction stripBlocks(src, tag) {\n  const low = src.toLowerCase();\n  let out = '', pos = 0;\n  while (pos < src.length) {\n    const open = low.indexOf('<' + tag, pos);\n    if (open === -1) return out + src.slice(pos);\n    out += src.slice(pos, open) + ' ';\n    const close = low.indexOf('</' + tag, open);\n    if (close === -1) return out;\n    const end = low.indexOf('>', close);\n    pos = end === -1 ? src.length : end + 1;\n  }\n  return out;\n}\nconst safe = stripBlocks(stripBlocks(html, 'script'), 'style').replace(/data:[^\"'\\s)>]+/gi, ' ');\n\n// Emails: split into tokens first, so the regex only ever runs on short strings\nconst decoded = safe.replace(/&#64;|&#x40;|%40/gi, '@').replace(/&#46;|&#x2e;/gi, '.').replace(/%20/g, ' ');\nconst junk = /\\.(png|jpe?g|gif|webp|svg|avif|ico|css|js|woff2?)$|@([\\w-]+\\.)*(example\\.(com|org|net)|domain\\.com|yourdomain\\.com|email\\.com)$|sentry|wixpress|no-?reply|do-?not-?reply|^(your|name|user)@/i;\nconst emails = [];\nfor (const token of decoded.split(/[^A-Za-z0-9._%+@-]+/)) {\n  if (token.length > 100 || token.indexOf('@') < 1) continue;\n  const e = token.replace(/^[._%+-]+|[._-]+$/g, '').toLowerCase();\n  if (!/^[a-z0-9._%+-]{1,64}@([a-z0-9-]+\\.)+[a-z]{2,24}$/.test(e)) continue;\n  if (junk.test(e) || emails.includes(e)) continue;\n  emails.push(e);\n  if (emails.length === 3) break;\n}\n\n// Parked / soft-404: check title and H1; check body text only on near-empty pages\nconst pick = re => ((safe.match(re) || [])[1] || '').replace(/<[^<>]*>/g, ' ');\nconst heading = (pick(/<title[^<>]*>([^<]{0,300})/i) + ' ' + pick(/<h1[^<>]*>([\\s\\S]{0,300}?)<\\/h1>/i)).toLowerCase();\nconst text = safe.replace(/<[^<>]*>/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();\nconst bad = /domain (name )?(is |may be )?for sale|buy this domain|parked (free|domain)|domain (is )?parked|coming soon|page not found|404 not found|account suspended/;\n\nlet note = '';\nif (!/<(!doctype html|html|head|body)/i.test(html)) note = 'Non-HTML or Empty Response';\nelse if (/just a moment|attention required|checking your browser/.test(heading)) note = 'Bot Protection Page';\nelse if (bad.test(heading) || /domain (name )?(is |may be )?for sale|buy this domain/.test(text) || (text.length < 1500 && bad.test(text))) note = 'Parked or Soft 404';\n\nreturn {\n  json: {\n    'Brand Name': lead.title,\n    'Phone': lead.phone,\n    'Email': note ? '' : emails.join(', '),\n    'Website URL': lead.clean_url,\n    'Address': lead.address,\n    'Rating': lead.rating,\n    'HTTP Status': status,\n    'Website Status': note || 'Working',\n    'Error Code': '',\n    'Google Maps Link': mapsLink(lead),\n    bucket: note ? 'Needs_Review' : 'Working_Websites'\n  }\n};"
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000010",
+      "name": "Extracting_Info_from_http",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2060,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const mapsLink = p => p.place_id\n  ? 'https://www.google.com/maps/place/?q=place_id:' + p.place_id\n  : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.title + ' ' + p.address);\nconst lead = $('Clean_URL').item.json;\nconst err = $json.error || {};\nconst e = typeof err === 'string' ? { message: err } : err;\nconst message = String(e.message || e.description || '').slice(0, 500);\nconst codes = [e.code, e.cause && e.cause.code, e.errno].filter(Boolean).join(' ');\n// Status: structured fields first, then the \"403 - ...\" prefix n8n puts on the message\nlet status = Number(e.status || e.statusCode || e.httpCode || (e.response && e.response.status)) || 0;\nif (!status) status = Number((message.match(/^\\s*([1-5]\\d\\d)\\b/) || message.match(/status code (\\d{3})/i) || [])[1]) || 0;\n// Ignore any HTML body quoted inside the message when looking for network codes\nconst hay = (codes + ' ' + message.split('<')[0]).toUpperCase();\nlet net = (hay.match(/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNABORTED|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ERR_FR_TOO_MANY_REDIRECTS|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE|ERR_TLS_CERT_ALTNAME_INVALID|DEPTH_ZERO_SELF_SIGNED_CERT|EPROTO/) || [])[0] || '';\nif (!net && /-3008|GETADDRINFO/.test(hay)) net = 'ENOTFOUND';\nif (!net && /TIMEOUT|TIMED OUT/.test(hay)) net = 'ETIMEDOUT';\nif (!net && /REDIRECT/.test(hay)) net = 'TOO_MANY_REDIRECTS';\n\nlet bucket = 'Needs_Review';\nlet label = 'Check Failed - Verify Manually';\nif (!lead.url_valid) { label = 'Invalid URL'; net = 'INVALID_URL'; status = 0; }\nelse if (status === 404 || status === 410) { bucket = 'No_or_Broken_Websites'; label = 'Page Not Found'; }\nelse if (status >= 500 && status < 600) { bucket = 'No_or_Broken_Websites'; label = 'Server Error'; }\nelse if (status === 403) label = 'Blocked (Cloudflare/WAF)';\nelse if (status === 429) label = 'Rate Limited';\nelse if (status >= 300 && status < 400) label = 'Redirect Not Resolved';\nelse if (net === 'ENOTFOUND' || net === 'EAI_AGAIN') label = 'DNS Lookup Failed from n8n';\nelse if (net === 'ETIMEDOUT' || net === 'ECONNABORTED') label = 'Timeout';\nelse if (/CERT|TLS|SIGNATURE|EPROTO/.test(net)) label = 'SSL Problem';\nelse if (net) label = 'Connection Problem';\n\nreturn {\n  json: {\n    'Brand Name': lead.title,\n    'Phone': lead.phone,\n    'Email': '',\n    'Website URL': lead.url_valid ? lead.clean_url : String(lead.original_url || ''),\n    'Address': lead.address,\n    'Rating': lead.rating,\n    'HTTP Status': status,\n    'Website Status': label,\n    'Error Code': net || (status ? 'HTTP_' + status : 'UNKNOWN'),\n    'Google Maps Link': mapsLink(lead),\n    bucket\n  }\n};"
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000011",
+      "name": "Classify_Error_Bucket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2060,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const mapsLink = p => p.place_id\n  ? 'https://www.google.com/maps/place/?q=place_id:' + p.place_id\n  : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(p.title + ' ' + p.address);\nconst p = $json;\nreturn {\n  json: {\n    'Brand Name': p.title,\n    'Phone': p.phone,\n    'Email': '',\n    'Website URL': '',\n    'Address': p.address,\n    'Rating': p.rating,\n    'HTTP Status': 0,\n    'Website Status': 'No Website',\n    'Error Code': '',\n    'Google Maps Link': mapsLink(p),\n    bucket: 'No_or_Broken_Websites'\n  }\n};"
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000012",
+      "name": "Format_No_Website",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route0",
+                    "leftValue": "={{ $json.bucket }}",
+                    "rightValue": "Working_Websites",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Working_Websites"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route1",
+                    "leftValue": "={{ $json.bucket }}",
+                    "rightValue": "Needs_Review",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Needs_Review"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route2",
+                    "leftValue": "={{ $json.bucket }}",
+                    "rightValue": "No_or_Broken_Websites",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "No_or_Broken_Websites"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000013",
+      "name": "Route_By_Bucket",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2360,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('CONFIG').first().json.spreadsheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Working_Websites"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Brand Name": "={{ $json['Brand Name'] }}",
+            "Phone": "={{ $json['Phone'] }}",
+            "Email": "={{ $json['Email'] }}",
+            "Website URL": "={{ $json['Website URL'] }}",
+            "Address": "={{ $json['Address'] }}",
+            "Rating": "={{ $json['Rating'] }}",
+            "HTTP Status": "={{ $json['HTTP Status'] }}",
+            "Website Status": "={{ $json['Website Status'] }}",
+            "Error Code": "={{ $json['Error Code'] }}",
+            "Google Maps Link": "={{ $json['Google Maps Link'] }}"
+          },
+          "matchingColumns": [
+            "Google Maps Link"
+          ],
+          "schema": [
+            {
+              "id": "Brand Name",
+              "displayName": "Brand Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Website URL",
+              "displayName": "Website URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Address",
+              "displayName": "Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Rating",
+              "displayName": "Rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "HTTP Status",
+              "displayName": "HTTP Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Website Status",
+              "displayName": "Website Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Error Code",
+              "displayName": "Error Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Google Maps Link",
+              "displayName": "Google Maps Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000014",
+      "name": "Sheet_Working",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2640,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('CONFIG').first().json.spreadsheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Needs_Review"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Brand Name": "={{ $json['Brand Name'] }}",
+            "Phone": "={{ $json['Phone'] }}",
+            "Email": "={{ $json['Email'] }}",
+            "Website URL": "={{ $json['Website URL'] }}",
+            "Address": "={{ $json['Address'] }}",
+            "Rating": "={{ $json['Rating'] }}",
+            "HTTP Status": "={{ $json['HTTP Status'] }}",
+            "Website Status": "={{ $json['Website Status'] }}",
+            "Error Code": "={{ $json['Error Code'] }}",
+            "Google Maps Link": "={{ $json['Google Maps Link'] }}"
+          },
+          "matchingColumns": [
+            "Google Maps Link"
+          ],
+          "schema": [
+            {
+              "id": "Brand Name",
+              "displayName": "Brand Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Website URL",
+              "displayName": "Website URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Address",
+              "displayName": "Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Rating",
+              "displayName": "Rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "HTTP Status",
+              "displayName": "HTTP Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Website Status",
+              "displayName": "Website Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Error Code",
+              "displayName": "Error Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Google Maps Link",
+              "displayName": "Google Maps Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000015",
+      "name": "Sheet_Needs_Review",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2640,
+        220
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('CONFIG').first().json.spreadsheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "No_or_Broken_Websites"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Brand Name": "={{ $json['Brand Name'] }}",
+            "Phone": "={{ $json['Phone'] }}",
+            "Email": "={{ $json['Email'] }}",
+            "Website URL": "={{ $json['Website URL'] }}",
+            "Address": "={{ $json['Address'] }}",
+            "Rating": "={{ $json['Rating'] }}",
+            "HTTP Status": "={{ $json['HTTP Status'] }}",
+            "Website Status": "={{ $json['Website Status'] }}",
+            "Error Code": "={{ $json['Error Code'] }}",
+            "Google Maps Link": "={{ $json['Google Maps Link'] }}"
+          },
+          "matchingColumns": [
+            "Google Maps Link"
+          ],
+          "schema": [
+            {
+              "id": "Brand Name",
+              "displayName": "Brand Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Website URL",
+              "displayName": "Website URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Address",
+              "displayName": "Address",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Rating",
+              "displayName": "Rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "HTTP Status",
+              "displayName": "HTTP Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Website Status",
+              "displayName": "Website Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Error Code",
+              "displayName": "Error Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "Google Maps Link",
+              "displayName": "Google Maps Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000016",
+      "name": "Sheet_No_or_Broken",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2640,
+        640
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "content": "## 1. Config & Discovery\n**Edit only `CONFIG`.**\n- `query`: e.g. `shoe brands in Lahore`. For 100+ leads add more searches separated by `;`\n- `serpapi_key`, `spreadsheet_id`\n- `ll` (optional): `@31.5204,74.3587,12z`\n\nEach search = 5 pages = 5 SerpApi credits, max 100 raw results.",
+        "width": 1500,
+        "height": 620,
+        "color": 4
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000017",
+      "name": "Note_Config",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Health Check & Classification\n- 2xx + real HTML = **Working**\n- 403 / 429 / redirect / DNS / timeout / SSL / parked = **Needs_Review** (never \"dead\")\n- No website / 404 / 410 / 5xx = **No_or_Broken**\n\nEmails: home page only, first 300 KB, up to 3.",
+        "width": 1000,
+        "height": 940,
+        "color": 5
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000018",
+      "name": "Note_Check",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Output Sheets\nSpreadsheet `Shoe_Brands_Audit`, tabs:\n- `Working_Websites`\n- `Needs_Review`\n- `No_or_Broken_Websites`\n\nRow 1 of each tab: the 10 column headers. Rows are matched on `Google Maps Link`.",
+        "width": 360,
+        "height": 940,
+        "color": 6
+      },
+      "id": "7a1c0000-0000-4000-8000-000000000019",
+      "name": "Note_Output",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2560,
+        -140
+      ]
+    }
+  ],
+  "connections": {
+    "Manual_Trigger": {
+      "main": [
+        [
+          {
+            "node": "CONFIG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CONFIG": {
+      "main": [
+        [
+          {
+            "node": "Build_Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build_Pages": {
+      "main": [
+        [
+          {
+            "node": "SerpApi_Google_Maps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SerpApi_Google_Maps": {
+      "main": [
+        [
+          {
+            "node": "Split_Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split_Out": {
+      "main": [
+        [
+          {
+            "node": "Dedupe_100_Plus",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe_100_Plus": {
+      "main": [
+        [
+          {
+            "node": "Has_Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has_Website": {
+      "main": [
+        [
+          {
+            "node": "Clean_URL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format_No_Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format_No_Website": {
+      "main": [
+        [
+          {
+            "node": "Sheet_No_or_Broken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean_URL": {
+      "main": [
+        [
+          {
+            "node": "Check_Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check_Website": {
+      "main": [
+        [
+          {
+            "node": "Extracting_Info_from_http",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify_Error_Bucket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extracting_Info_from_http": {
+      "main": [
+        [
+          {
+            "node": "Route_By_Bucket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify_Error_Bucket": {
+      "main": [
+        [
+          {
+            "node": "Route_By_Bucket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route_By_Bucket": {
+      "main": [
+        [
+          {
+            "node": "Sheet_Working",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheet_Needs_Review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheet_No_or_Broken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
